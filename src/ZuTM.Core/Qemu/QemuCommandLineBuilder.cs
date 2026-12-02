@@ -376,7 +376,9 @@ public sealed class QemuCommandLineBuilder
             frontendDevice = drive.Interface switch
             {
                 UtmValues.DriveInterface.Virtio => $"virtio-blk-pci,drive={id}",
-                UtmValues.DriveInterface.Nvme => $"nvme,drive={id}",
+                // QEMU 11 makes the namespace serial mandatory for nvme (it is
+                // a real-hardware identifier); the drive id doubles as one.
+                UtmValues.DriveInterface.Nvme => $"nvme,drive={id},serial={id}",
                 UtmValues.DriveInterface.Usb => $"usb-storage,drive={id}",
                 _ => null, // backend-provided bus (scsi/sd/mtd/floppy/pflash)
             };

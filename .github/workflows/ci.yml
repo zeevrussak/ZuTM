@@ -207,6 +207,84 @@ jobs:
           name: trx-vm-e2e
           path: '**/*.trx'
 
+  win-guest-e2e-x64:
+    name: Windows guest E2E (x64, single-use tiny11)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: [self-hosted, Windows, X64, nested-virt]
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install WiX v6
+        run: dotnet tool install --global wix
+
+      - name: Fetch QEMU runtime
+        shell: pwsh
+        run: ./scripts/fetch-qemu.ps1
+
+      - name: Stage Windows ISOs (pinned tiny11 download)
+        shell: pwsh
+        run: dotnet run --project tools/ZuTM.TestEnv -- win-iso -Arch x64
+
+      - name: Build frozen base image (once; cached by ISO SHA)
+        shell: pwsh
+        run: ./scripts/testenv/build-win11-base.ps1 -Arch x64
+
+      - name: Single-use guest E2E (install checks + UIA New-VM flow on a pristine OS)
+        shell: pwsh
+        run: ./scripts/testenv/win-guest-e2e.ps1 -Arch x64 -BuildMsi
+
+      - name: Upload guest E2E results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: guest-e2e-x64
+          path: artifacts/guest-e2e/**
+
+  win-guest-e2e-arm64:
+    name: Windows guest E2E (ARM64, single-use tiny11)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: [self-hosted, Windows, ARM64, nested-virt]
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install WiX v6
+        run: dotnet tool install --global wix
+
+      - name: Fetch QEMU runtime (ARM64-native on this runner)
+        shell: pwsh
+        run: ./scripts/fetch-qemu.ps1
+
+      - name: Stage Windows ISOs (pinned tiny11 + virtio-win)
+        shell: pwsh
+        run: dotnet run --project tools/ZuTM.TestEnv -- win-iso -Arch arm64
+
+      - name: Build frozen base image (once; cached by ISO SHA)
+        shell: pwsh
+        run: ./scripts/testenv/build-win11-base.ps1 -Arch arm64
+
+      - name: Single-use guest E2E (install checks + UIA New-VM flow on a pristine OS)
+        shell: pwsh
+        run: ./scripts/testenv/win-guest-e2e.ps1 -Arch arm64 -BuildMsi
+
+      - name: Upload guest E2E results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: guest-e2e-arm64
+          path: artifacts/guest-e2e/**
+
   release:
     name: GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')

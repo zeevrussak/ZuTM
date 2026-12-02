@@ -15,4 +15,9 @@
     <ProjectReference Include="..\..\src\ZuTM.Core\ZuTM.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Frozen into the Windows base image / executed in the guest at logon. -->
+    <EmbeddedResource Include="Resources\guest\*.ps1" />
+  </ItemGroup>
+
 </Project>

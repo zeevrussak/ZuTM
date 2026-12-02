@@ -43,6 +43,9 @@ public sealed class QemuRuntime
         {
             Path.Combine(edk2, "code.fd"),
             Path.Combine(edk2, $"{architecture}_code.fd"),
+            // qemu.weilnetz.de installers (what fetch-qemu.ps1 unpacks) keep the
+            // firmware flat next to share\: edk2-<arch>-code.fd.
+            Path.Combine(ShareDirectory, $"edk2-{architecture}-code.fd"),
         };
         return candidates.FirstOrDefault(File.Exists);
     }

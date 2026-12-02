@@ -243,6 +243,22 @@ public class QemuCommandLineBuilderTests : IDisposable
     }
 
     [Fact]
+    public void NvmeDisk_SetsNamespaceSerial()
+    {
+        // QEMU 11 refuses to instantiate nvme without a namespace serial
+        // ("serial property not set") — the drive id doubles as one.
+        var config = NewConfig(c => c with
+        {
+            Drives = [new UtmDrive { ImageName = "d.qcow2", ImageType = UtmValues.DriveImageType.Disk, Interface = UtmValues.DriveInterface.Nvme }],
+        });
+
+        var plan = Build(config, _ => @"C:\vm\d.qcow2");
+
+        AssertHasArg("nvme serial", plan.Arguments,
+            a => a.StartsWith("nvme,drive=zutm-drive-0,serial=zutm-drive-0", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void ReadOnlyDisk_AddsReadOnlyFlag()
     {
         var config = NewConfig(c => c = c with

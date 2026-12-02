@@ -188,3 +188,69 @@ Known platform caveats encoded in the tests: this QEMU Windows build drops
 headless `send-key` never reaches guest evdev (hence the guest-agent
 actuator); a SPICE client attached via remote-viewer provides real
 vdagent-driven input for interactive use.
+
+### 7.1 Windows guests — single-use app/installer E2E
+
+`scripts/testenv/build-win11-base.ps1` builds (once per arch, no human input)
+a **frozen** Windows base image; `scripts/testenv/win-guest-e2e.ps1` runs each
+test cycle on a disposable copy of it — the app and installer are validated on
+a pristine Windows, not the developer's machine:
+
+- `testimages/win11-iso/` — pinned downloads: tiny11 x64/arm64 (NTDEV's
+  archive.org item; archive-published SHA-1 + download-computed SHA-256, both
+  verified), the virtio-win driver ISO (ARM64 only), wimlib (wimsplit), and
+  the modern Fedora EDK2 firmware RPMs. `-IsoPath` accepts any local Windows
+  11 ISO instead — the autounattend carries the LabConfig TPM/SecureBoot/RAM/
+  CPU/storage bypasses, so stock media installs too.
+- `testimages/win11-<arch>-install.img` — the bootable FAT32 USB-disk media
+  (cached by ISO SHA): the ISO's tree, extracted with 7-Zip, with
+  `install.wim` split into `install.swm` parts under FAT32's 4 GiB file
+  ceiling (solid LZMS WIMs are exported non-solid first) and the generated
+  `autounattend.xml` at the root. **Why a disk and not the CD**: on this
+  QEMU/EDK2 stack the El Torito boot wedges — `cdboot.efi` starts, waits for
+  a keypress that no injectable input satisfies (it races the firmware's own
+  PS/2 driver for the raw keyboard), and resets the machine in a loop.
+  Booting the same tree from a FAT32 USB disk (the Rufus approach) skips
+  cdboot's CD gate entirely. The FAT32 image is written by ZuTM.TestEnv's
+  own writer (MBR + FAT32 + LFN, files as single extents) — validated
+  against the firmware's FAT driver by the unit-tested round-trip and by
+  the shell probes used during development. A small QEMU virtual-FAT stick
+  still carries the provisioning scripts + `startup.nsh` fallback.
+- `testimages/win11-<arch>-base.qcow2` + `win11-<arch>-vars.fd` — unattended
+  install under QEMU (WHPX on a matching host, TCG otherwise — the ARM64
+  guest runs natively on ARM64 hosts and emulated, slowly, on x64) with the
+  staged modern firmware (the QEMU-bundled EDK2 predates 24H2+ media).
+  FirstLogonCommands provision persistent autologon (`zutm`), UAC off, a
+  frozen `runner.ps1` in Startup, and never-sleep power. Provisioning writes
+  stage markers over the serial UART (plus a CR heartbeat that satisfies
+  input gates during boot); the **freeze point** is the second boot —
+  autologon proved, runner ready, powered off. Only then is
+  `win11-<arch>-base.ready.json` stamped and the base + NVRAM set read-only.
+- Per-arch guest shape (`WinGuestProfile`): x64 = q35 + e1000e + VGA (all
+  in-box drivers); ARM64 = `virt` + virtio-net/virtio-gpu (drivers staged
+  from virtio-win during provisioning). System disk is NVMe on both. A
+  display device always exists — the autologon session needs a monitor for
+  the desktop/UIA stack — but `-display none` keeps host windows off (SPICE
+  on loopback remains for debugging).
+- **Run cycle** (`win-run`): `qemu-img` overlay on the base + a copy of the
+  frozen UEFI vars (blank vars would boot to the UEFI shell — the Windows
+  boot entry lives in NVRAM). A loopback `HttpListener` serves the run plan
+  (`manifest.json`), the MSI and the repo's current test scripts to the guest
+  over slirp (`http://10.0.2.2:<port>`); the frozen runner downloads them,
+  executes `install-checks.ps1` (the shared msiexec round trip) and
+  `ui-drive.ps1` (UIA New-VM dialog) against the *installed* app, uploads
+  transcripts/MSI logs/crash.log as `results.zip`, posts the final verdict,
+  and shuts down. The overlay is destroyed afterwards (`-KeepOverlay` for
+  postmortem); results land in `artifacts/guest-e2e/<arch>/<timestamp>/`.
+
+Freeze semantics: the base is never booted directly; every cycle starts from
+a fresh overlay, so tests always see a just-installed machine. Only the OS +
+runner are frozen — all test logic ships per-run, so script edits never
+require re-freezing the image.
+
+CI: `win-guest-e2e-x64` / `win-guest-e2e-arm64` (manual `workflow_dispatch`)
+run the cycle on self-hosted runners labeled `Windows`/`X64` or `ARM64` +
+`nested-virt`; hosted runners can't provide WHPX nesting or Windows-media
+licensing. Licensing note: tiny11 is an unofficial modified Windows 11 image
+— a valid Windows license remains the user's responsibility; ISOs and built
+images are never committed or redistributed (`testimages/` is gitignored).

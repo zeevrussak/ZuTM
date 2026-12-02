@@ -64,6 +64,21 @@ public class QemuRuntimeTests : IDisposable
     }
 
     [Fact]
+    public void FindUefiFirmware_FindsFlatInstallerLayout()
+    {
+        // qemu.weilnetz.de installers ship share\edk2-<arch>-code.fd flat — the
+        // layout scripts/fetch-qemu.ps1 produces. Without this candidate every
+        // UEFI VM silently fell back to BIOS.
+        Touch(Path.Combine("share", "edk2-x86_64-code.fd"));
+        Assert.EndsWith("edk2-x86_64-code.fd",
+            new QemuRuntime(_root).FindUefiFirmware("x86_64"));
+
+        Touch(Path.Combine("share", "edk2-aarch64-code.fd"));
+        Assert.EndsWith("edk2-aarch64-code.fd",
+            new QemuRuntime(_root).FindUefiFirmware("aarch64"));
+    }
+
+    [Fact]
     public void FindUefiFirmware_NullWhenAbsent()
     {
         Assert.Null(new QemuRuntime(_root).FindUefiFirmware("x86_64"));

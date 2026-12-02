@@ -7,6 +7,10 @@
 //   dotnet run --project tools/ZuTM.TestEnv -- headless   # unattended Alpine install → alpine-headless.qcow2
 //   dotnet run --project tools/ZuTM.TestEnv -- ui         # + XFCE + SPICE/agent tools → alpine-xfce.qcow2
 //   dotnet run --project tools/ZuTM.TestEnv -- clean
+//
+// Windows guests (single-use app/installer E2E) live in the FreshWin project:
+// https://github.com/zeevrussak/freshwin — scripts/testenv/build-win11-base.ps1
+// and win-guest-e2e.ps1 delegate to it.
 
 using System.Diagnostics;
 using System.Net.Sockets;
@@ -66,6 +70,10 @@ internal static class Program
               headless   unattended Alpine install (serial-driven) → alpine-headless.qcow2
               ui         XFCE + spice-vdagent + qemu-guest-agent on top → alpine-xfce.qcow2
               clean      remove testimages/
+
+            Windows guests (single-use app/installer E2E) are built by FreshWin:
+            https://github.com/zeevrussak/freshwin — scripts/testenv/build-win11-base.ps1
+            and win-guest-e2e.ps1 in this repo delegate to a FreshWin checkout.
 
             options (env):
               ZUTM_TESTENV_DIR   output directory (default <repo>/testimages)
@@ -160,7 +168,7 @@ internal static class Program
         ?? throw new InvalidOperationException(
             "QEMU runtime not found — run scripts/fetch-qemu.ps1 or set ZUTM_QEMU_ROOT.");
 
-    private static void RunQemuImg(QemuRuntime runtime, string arguments)
+    internal static void RunQemuImg(QemuRuntime runtime, string arguments)
     {
         var qemuImg = Path.Combine(runtime.BinDirectory, "qemu-img.exe");
         var process = Process.Start(new ProcessStartInfo(qemuImg, arguments)
@@ -632,5 +640,96 @@ internal static class Program
 
         Console.WriteLine($"UI image ready: {ui}");
         return 0;
+    }
+
+    // -- Windows guests ---------------------------------------------------------------
+
+    private static string? OptionValue(string[] args, string name)
+    {
+        for (var i = 0; i + 1 < args.Length; i++)
+        {
+            if (string.Equals(args[i], name, StringComparison.OrdinalIgnoreCase))
+            {
+                return args[i + 1];
+            }
+        }
+
+        return null;
+    }
+
+    private static bool HasFlag(string[] args, string name) =>
+        args.Contains(name, StringComparer.OrdinalIgnoreCase);
+
+    private static WinGuestArch ParseArch(string[] args) => (OptionValue(args, "-Arch") ?? "").ToLowerInvariant() switch
+    {
+        "arm64" => WinGuestArch.Arm64,
+        "x64" or "amd64" => WinGuestArch.X64,
+        "" => WinGuestProfile.DefaultArch(),
+        var other => throw new InvalidOperationException($"unknown -Arch '{other}' (use x64 or arm64)"),
+    };
+
+    private static TimeSpan? ParseTimeout(string[] args) =>
+        OptionValue(args, "-TimeoutMin") is { Length: > 0 } minutes
+            ? TimeSpan.FromMinutes(double.Parse(minutes, System.Globalization.CultureInfo.InvariantCulture))
+            : null;
+
+    private static async Task<int> StageWindowsIsoAsync(WinGuestArch arch)
+    {
+        var profile = WinGuestProfile.For(arch);
+        var isoDir = Path.Combine(WorkDir, "win11-iso");
+        var iso = await WindowsSources.StageAsync(WindowsSources.PinFor(arch), isoDir);
+        Console.WriteLine($"Windows ISO ready: {iso}");
+        if (profile.NeedsVirtioDrivers)
+        {
+            var virtio = await WindowsSources.StageAsync(WindowsSources.VirtioWin, isoDir);
+            Console.WriteLine($"virtio-win ISO ready: {virtio}");
+        }
+
+        return 0;
+    }
+
+    /// <summary>Diagnostic: builds a FAT32 image from a directory (used to verify the writer against the firmware's FAT driver).</summary>
+    private static int WinFat32Diagnostic(string[] args)
+    {
+        var source = OptionValue(args, "-Source") ?? throw new InvalidOperationException("win-fat32 needs -Source <dir> and -Out <img>");
+        var output = OptionValue(args, "-Out") ?? throw new InvalidOperationException("win-fat32 needs -Source <dir> and -Out <img>");
+        Fat32Image.Write(Path.GetFullPath(output), Path.GetFullPath(source), new Fat32Image.Options
+        {
+            Log = message => Console.Out.WriteLine(message),
+        });
+        Console.WriteLine($"wrote {output} ({new FileInfo(output).Length / 1024 / 1024} MiB)");
+        return 0;
+    }
+
+    private static async Task<int> RunWindowsBaseAsync(string[] args)
+    {
+        var runner = new WindowsGuestRunner(WorkDir, RepoRoot);
+        return await runner.InstallBaseAsync(ParseArch(args), new WinBaseOptions
+        {
+            IsoPath = OptionValue(args, "-IsoPath"),
+            IsoUrl = OptionValue(args, "-IsoUrl"),
+            IsoSha256 = OptionValue(args, "-IsoSha256"),
+            MemoryMib = int.Parse(OptionValue(args, "-MemoryMib") ?? "4096", System.Globalization.CultureInfo.InvariantCulture),
+            CpuCount = int.Parse(OptionValue(args, "-CpuCount") ?? "4", System.Globalization.CultureInfo.InvariantCulture),
+            DiskSizeBytes = long.Parse(OptionValue(args, "-DiskGiB") ?? "40", System.Globalization.CultureInfo.InvariantCulture)
+                * 1024 * 1024 * 1024,
+            ImageName = OptionValue(args, "-ImageName") ?? "Windows 11 Pro",
+            Vnc = HasFlag(args, "-Vnc"),
+            InstallTimeout = ParseTimeout(args),
+        });
+    }
+
+    private static async Task<int> RunWindowsGuestAsync(string[] args)
+    {
+        var runner = new WindowsGuestRunner(WorkDir, RepoRoot);
+        return await runner.RunGuestAsync(ParseArch(args), new WinRunOptions
+        {
+            MsiPath = OptionValue(args, "-Msi"),
+            ResultsRoot = OptionValue(args, "-ResultsDir"),
+            KeepOverlay = HasFlag(args, "-KeepOverlay"),
+            Vnc = HasFlag(args, "-Vnc"),
+            Timeout = ParseTimeout(args),
+            Distro = OptionValue(args, "-Distro") ?? "Alpine Linux (stable) — virt",
+        });
     }
 }

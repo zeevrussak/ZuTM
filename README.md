@@ -56,6 +56,12 @@ v0.1.0 foundation milestone — shipped and verified in-repo:
 - **MSI** (`scripts/build-installer.ps1`): x64 + ARM64 WiX installers with
   in-place major upgrades; CI publishes GitHub Releases the app updates
   from.
+- **Single-use Windows guest E2E** (`scripts/testenv/`): a frozen tiny11
+  base image (x64 + ARM64, built unattended by `build-win11-base.ps1`) that
+  `win-guest-e2e.ps1` boots as a disposable overlay per cycle — the MSI
+  round trip and the UIA New-VM dialog flow run against the *installed* app
+  on a pristine Windows. ARM64 guests run natively on ARM64 hosts
+  (WHPX) or emulated on x64 (TCG).
 
 See [docs/architecture.md](docs/architecture.md); requirements and design are formally specified in [SDR.md](docs/SDR.md) and [SDS.md](docs/SDS.md).
 
@@ -71,6 +77,13 @@ cd ZuTM
 dotnet build ZuTM.slnx -c Release -p:Platform=x64   # or ARM64
 dotnet test  ZuTM.slnx -c Release                   # unit tests
 scripts/fetch-qemu.ps1                    # download QEMU runtime (optional)
+```
+
+Windows-guest E2E (once per machine, needs WHPX for speed):
+
+```powershell
+scripts/testenv/build-win11-base.ps1      # frozen tiny11 base (host arch; -Arch arm64 to cross)
+scripts/testenv/win-guest-e2e.ps1 -BuildMsi   # single-use cycle: install checks + UIA flow
 ```
 
 ## Repository map
